@@ -90,12 +90,12 @@ class PollingTest(TestCase):
                 patcher.start()
                 self.addCleanup(patcher.stop)
 
-    def search(self, responses, timeout=60000, error_on_timeout=True):
+    def search(self, responses, timeout=60000, **options):
         self.session = FakeSession(responses)
         self.client.messages.session = self.session
         criteria = SearchCriteria()
         criteria.sent_to = 'someone@%s.mailosaur.net' % SERVER
-        return self.client.messages.search(SERVER, criteria, timeout=timeout, error_on_timeout=error_on_timeout)
+        return self.client.messages.search(SERVER, criteria, timeout=timeout, **options)
 
     def preview(self, responses):
         self.session = FakeSession(responses)
