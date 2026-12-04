@@ -4,6 +4,7 @@ from ..models import MessageListResult
 from ..models import Message
 from ..models import PreviewListResult
 from ..models import MailosaurException
+from ._polling import _poll_delay
 
 
 class MessagesOperations(object):
@@ -205,14 +206,7 @@ class MessagesOperations(object):
             if timeout is None or timeout == 0 or len(result.items) != 0:
                 return result
 
-            # List conversion necessary for Python 3 compatibility
-            # https://stackoverflow.com/questions/36982858/object-of-type-map-has-no-len-in-python-3
-            delay_pattern = list(
-                map(int, (response.headers.get('x-ms-delay') or '1000').split(',')))
-
-            delay = delay_pattern[len(
-                delay_pattern) - 1] if poll_count >= len(delay_pattern) else delay_pattern[poll_count]
-
+            delay = _poll_delay(response.headers.get('x-ms-delay'), poll_count)
             poll_count += 1
 
             # Stop if timeout will be exceeded
