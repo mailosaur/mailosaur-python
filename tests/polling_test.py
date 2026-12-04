@@ -8,6 +8,7 @@ from mailosaur.operations import messages_operations, files_operations
 SERVER = 'abcd1234'
 MATCH_ID = 'match-id'
 IMAGE_BYTES = b'\x89PNG\r\n\x1a\n'
+MAX_REQUESTS = 20
 
 
 class FakeResponse(object):
@@ -25,13 +26,19 @@ class FakeResponse(object):
 
 
 class FakeSession(object):
-    """Returns the scripted responses in order, then keeps returning the last one."""
+    """Returns the scripted responses in order, then keeps returning the last one.
+    Fails the test once it receives more than ``MAX_REQUESTS``, so a polling loop
+    that never stops fails instead of hanging."""
 
     def __init__(self, responses):
         self.responses = responses
         self.requests = 0
 
     def request(self, *args, **kwargs):
+        if self.requests >= MAX_REQUESTS:
+            raise AssertionError(
+                'Received more than %d requests, so the polling loop is not stopping' % MAX_REQUESTS)
+
         response = self.responses[min(self.requests, len(self.responses) - 1)]
         self.requests += 1
         return response
@@ -133,9 +140,9 @@ class PollingTest(TestCase):
         self.assertEqual('search_timeout', context.exception.error_type)
 
     def test_search_treats_a_delay_that_is_not_a_number_as_1000_ms(self):
-        result = self.search([empty('abc,,1500')] * 3 + [match('abc,,1500')])
-        self.assertEqual([1000, 1000, 1500], self.clock.waits)
-        self.assertEqual(4, self.session.requests)
+        result = self.search([empty('abc,,+500,-500,1500')] * 5 + [match('abc,,+500,-500,1500')])
+        self.assertEqual([1000, 1000, 1000, 1000, 1500], self.clock.waits)
+        self.assertEqual(6, self.session.requests)
         self.assertEqual([MATCH_ID], [item.id for item in result.items])
 
     def test_search_still_waits_when_the_wait_ends_exactly_at_the_timeout(self):
@@ -143,6 +150,18 @@ class PollingTest(TestCase):
         self.assertEqual([1000, 2000, 3000], self.clock.waits)
         self.assertEqual(4, self.session.requests)
         self.assertEqual([], result.items)
+
+    def test_search_measures_elapsed_time_in_milliseconds(self):
+        result = self.search([empty('700,1500')], timeout=2000, error_on_timeout=False)
+        self.assertEqual([700], self.clock.waits)
+        self.assertEqual(2, self.session.requests)
+        self.assertEqual([], result.items)
+
+    def test_search_reads_the_delay_from_the_latest_response(self):
+        result = self.search([empty('500'), empty('1500'), match()])
+        self.assertEqual([500, 1500], self.clock.waits)
+        self.assertEqual(3, self.session.requests)
+        self.assertEqual([MATCH_ID], [item.id for item in result.items])
 
     def test_preview_waits_1000_ms_when_there_is_no_delay_header(self):
         response = self.preview([pending(), ready()])
@@ -169,9 +188,9 @@ class PollingTest(TestCase):
         self.assertEqual(IMAGE_BYTES, response.content)
 
     def test_preview_treats_a_delay_that_is_not_a_number_as_1000_ms(self):
-        response = self.preview([pending('abc,,1500')] * 3 + [ready('abc,,1500')])
-        self.assertEqual([1000, 1000, 1500], self.clock.waits)
-        self.assertEqual(4, self.session.requests)
+        response = self.preview([pending('abc,,+500,-500,1500')] * 5 + [ready('abc,,+500,-500,1500')])
+        self.assertEqual([1000, 1000, 1000, 1000, 1500], self.clock.waits)
+        self.assertEqual(6, self.session.requests)
         self.assertEqual(IMAGE_BYTES, response.content)
 
     def test_preview_throws_a_timeout_error_when_the_preview_is_not_ready_in_time(self):
@@ -180,3 +199,16 @@ class PollingTest(TestCase):
         self.assertEqual([60000, 60000], self.clock.waits)
         self.assertEqual(3, self.session.requests)
         self.assertEqual('preview_timeout', context.exception.error_type)
+
+    def test_preview_measures_elapsed_time_in_milliseconds(self):
+        with self.assertRaises(MailosaurException) as context:
+            self.preview([pending('60700,59500')])
+        self.assertEqual([60700], self.clock.waits)
+        self.assertEqual(2, self.session.requests)
+        self.assertEqual('preview_timeout', context.exception.error_type)
+
+    def test_preview_reads_the_delay_from_the_latest_response(self):
+        response = self.preview([pending('500'), pending('1500'), ready()])
+        self.assertEqual([500, 1500], self.clock.waits)
+        self.assertEqual(3, self.session.requests)
+        self.assertEqual(IMAGE_BYTES, response.content)
