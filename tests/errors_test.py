@@ -22,7 +22,7 @@ class ErrorsTest(TestCase):
         client = MailosaurClient(base_url=self.base_url)
 
         with self.assertRaises(MailosaurException) as context:
-            client.servers.get('not_found')
+            client.servers.get('notfound')
 
         self.assertEqual(
             'Not found, check input parameters.', context.exception.message)
